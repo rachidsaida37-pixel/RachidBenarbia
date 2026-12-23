@@ -144,6 +144,41 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
 function byId(id){return CASES.find(c=>c.id===id);}
 function rankName(){const n=state.score;return n>=400?"محقق أسطوري":n>=250?"محقق خبير":n>=100?"محقق متمرس":"محقق مبتدئ";}
 function updateHeader(){document.getElementById("rank-label").textContent=rankName();document.body.classList.toggle("reduce-motion",!!state.settings.reduceMotion);}
+
+// Lightweight offline sound effects generated locally with Web Audio.
+let detectiveAudioContext=null;
+function unlockAudio(){
+ try{
+  const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+  if(!AudioContextClass)return null;
+  if(!detectiveAudioContext)detectiveAudioContext=new AudioContextClass();
+  if(detectiveAudioContext.state==="suspended")detectiveAudioContext.resume().catch(()=>{});
+  return detectiveAudioContext;
+ }catch(error){return null;}
+}
+function playSound(kind="click"){
+ if(!state.settings.sound)return;
+ const ctx=unlockAudio();if(!ctx)return;
+ const patterns={
+  click:[[520,0.045,"sine"]],open:[[220,0.09,"triangle"],[330,0.10,"triangle"],[440,0.13,"sine"]],
+  paper:[[520,0.045,"sine"],[390,0.055,"sine"]],select:[[660,0.07,"sine"]],
+  evidence:[[440,0.08,"triangle"],[660,0.09,"triangle"],[880,0.14,"sine"]],
+  locked:[[190,0.10,"sawtooth"],[145,0.14,"triangle"]],
+  correct:[[523,0.10,"sine"],[659,0.10,"sine"],[784,0.12,"triangle"],[1046,0.22,"sine"]],
+  wrong:[[220,0.13,"triangle"],[185,0.15,"triangle"],[147,0.24,"sawtooth"]]
+ };
+ const notes=patterns[kind]||patterns.click,start=ctx.currentTime+0.012;
+ notes.forEach((note,index)=>{
+  const [frequency,duration,wave]=note,at=start+index*0.085;
+  const oscillator=ctx.createOscillator(),gain=ctx.createGain();
+  oscillator.type=wave;oscillator.frequency.setValueAtTime(frequency,at);
+  gain.gain.setValueAtTime(0.0001,at);
+  gain.gain.exponentialRampToValueAtTime(kind==="click"?0.025:0.045,at+0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001,at+duration);
+  oscillator.connect(gain);gain.connect(ctx.destination);
+  oscillator.start(at);oscillator.stop(at+duration+0.02);
+ });
+}
 function toast(message){const el=document.getElementById("toast");el.textContent=message;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2400);}
 function render(){
  updateHeader();
@@ -215,22 +250,23 @@ function achievementsView(){
 }
 function settingsView(){
  return `<button class="back-link" data-nav="home">← العودة للرئيسية</button><div class="page-title"><div class="eyebrow">PREFERENCES</div><h1>الإعدادات</h1><p>تحكم في تجربة اللعب وإدارة بيانات تقدمك على هذا الجهاز.</p></div><section class="panel">
- <div class="setting-row"><div><strong>المؤثرات الصوتية</strong><small>تفعيل تنبيهات الواجهة (قيد التطوير)</small></div><input class="switch" type="checkbox" data-setting="sound" ${state.settings.sound?"checked":""}></div>
+ <div class="setting-row"><div><strong>المؤثرات الصوتية</strong><small>أصوات محلية لفتح الملفات والأدلة والنتائج — تعمل دون إنترنت</small></div><input class="switch" type="checkbox" data-setting="sound" ${state.settings.sound?"checked":""}></div>
  <div class="setting-row"><div><strong>تقليل الحركة</strong><small>تقليل الانتقالات والحركات البصرية</small></div><input class="switch" type="checkbox" data-setting="reduceMotion" ${state.settings.reduceMotion?"checked":""}></div>
  <div class="setting-row"><div><strong>حفظ التقدم</strong><small>يُحفظ تلقائياً على هذا الجهاز باستخدام LocalStorage</small></div><span class="tag">مفعّل</span></div>
  <div class="setting-row"><div><strong>إعادة ضبط اللعبة</strong><small>حذف النقاط والقضايا المحلولة والعودة للبداية</small></div><button class="btn btn-danger btn-small" data-action="reset">إعادة ضبط</button></div>
  </section><p style="font-size:11px;color:var(--muted);line-height:1.8;margin-top:16px">نسخة تجريبية محلية — لا يتم إرسال بياناتك إلى أي خادم. حذف بيانات المتصفح أو تغيير الجهاز قد يؤدي إلى فقدان التقدم.</p>`;
 }
 function openCase(id){
- if(!state.unlocked.includes(id)){toast("هذه القضية لم تُفتح بعد.");return;}
+ if(!state.unlocked.includes(id)){playSound("locked");toast("هذه القضية لم تُفتح بعد.");return;}
+ playSound("open");
  currentCaseId=id;inspectedSuspectId=null;accusedSuspectId=null;currentView="investigation";state.lastCase=id;saveState();render();
 }
 function showEvidence(eid){
  const c=byId(currentCaseId),e=c.evidence.find(x=>x.id===eid);if(!e)return;
- if(e.unlockAfter&&Object.keys(state.opened[c.id]||{}).filter(k=>k!==eid).length<e.unlockAfter){toast(`افحص ${e.unlockAfter} أدلة أخرى أولاً.`);return;}
+ if(e.unlockAfter&&Object.keys(state.opened[c.id]||{}).filter(k=>k!==eid).length<e.unlockAfter){playSound("locked");toast(`افحص ${e.unlockAfter} أدلة أخرى أولاً.`);return;}
  state.opened[c.id]=state.opened[c.id]||{};
  const first=!state.opened[c.id][eid];state.opened[c.id][eid]=true;saveState();
- if(first)render();
+ if(first){playSound("evidence");render();}else playSound("paper");
  modal(`<div class="eyebrow">EVIDENCE ${eid.toUpperCase()}</div><h2>${esc(e.icon)} ${esc(e.title)}</h2><p>${esc(e.detail)}</p>`,[{label:"العودة إلى الملف",className:"btn-primary",action:"close"}]);
  if(first)toast("تمت إضافة الدليل إلى سجل القضية.");
 }
@@ -264,6 +300,7 @@ function accuse(){
  if(idx>=0 && idx<CASES.length-1 && !state.unlocked.includes(CASES[idx+1].id)) state.unlocked.push(CASES[idx+1].id);
 
  saveState();
+ playSound(correct?"correct":"wrong");
  render();
  toast(correct
   ? `تحقيق ناجح! أُغلقت القضية وحصلت على ${points} نقطة.`
@@ -275,11 +312,14 @@ function continueGame(){
  if(next)openCase(next.id);else{currentView="cases";render();}
 }
 document.addEventListener("click",e=>{
+ unlockAudio();
+ const soundTarget=e.target.closest("button,[data-nav]");
+ if(soundTarget&&!soundTarget.matches("[data-evidence],[data-suspect],[data-accuse],[data-action='continue']"))playSound("click");
  const nav=e.target.closest("[data-nav]");if(nav){e.preventDefault();currentView=nav.dataset.nav;render();return;}
  const open=e.target.closest("[data-open-case]");if(open){openCase(open.dataset.openCase);return;}
- const suspect=e.target.closest("[data-suspect]");if(suspect){inspectedSuspectId=suspect.dataset.suspect;render();return;}
+ const suspect=e.target.closest("[data-suspect]");if(suspect){playSound("select");inspectedSuspectId=suspect.dataset.suspect;render();return;}
  const evidence=e.target.closest("[data-evidence]");if(evidence){showEvidence(evidence.dataset.evidence);return;}
- const accuseChoice=e.target.closest("[data-accuse]");if(accuseChoice){accusedSuspectId=accuseChoice.dataset.accuse;render();return;}
+ const accuseChoice=e.target.closest("[data-accuse]");if(accuseChoice){playSound("select");accusedSuspectId=accuseChoice.dataset.accuse;render();return;}
  const action=e.target.closest("[data-action]");if(!action)return;
  switch(action.dataset.action){
   case "continue":continueGame();break;
@@ -289,6 +329,6 @@ document.addEventListener("click",e=>{
  }
 });
 document.addEventListener("change",e=>{
- if(e.target.matches("[data-setting]")){state.settings[e.target.dataset.setting]=e.target.checked;saveState();updateHeader();toast("تم حفظ الإعدادات.");}
+ if(e.target.matches("[data-setting]")){state.settings[e.target.dataset.setting]=e.target.checked;saveState();updateHeader();if(e.target.dataset.setting==="sound"&&e.target.checked)playSound("evidence");toast("تم حفظ الإعدادات.");}
 });
 render();
