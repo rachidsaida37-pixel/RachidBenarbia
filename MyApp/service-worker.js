@@ -1,7 +1,7 @@
 /* Detective Files PWA — paths are resolved from the deployed project folder,
    so this worker also works on GitHub Pages project sites (/repository/). */
 const CACHE_PREFIX = "detective-files-";
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
 const APP_BASE = self.registration.scope;
 
 const CORE_FILES = [
@@ -85,7 +85,7 @@ self.addEventListener("fetch", (event) => {
       }
       return response;
     } catch (error) {
-      return new Response("هذا الملف غير متاح دون اتصال.", {
+      return new Response("هذا الملف غير متاح دون اتصال بالإنترنت.", {
         status: 503,
         statusText: "Offline",
         headers: { "Content-Type": "text/plain; charset=utf-8" }

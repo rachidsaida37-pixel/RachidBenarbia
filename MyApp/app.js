@@ -62,19 +62,82 @@ const CASES = [
 ];
 
 const STORAGE_KEY = "detective-files-save-v2";
-const DEFAULT_STATE = {score:0,solved:[],unlocked:["case-01"],results:{},opened:{},settings:{sound:false,reduceMotion:false},lastCase:null};
+const DEFAULT_STATE = {score:0,solved:[],closed:[],unlocked:["case-01"],results:{},opened:{},settings:{sound:false,reduceMotion:false},lastCase:null};
 let state = loadState();
 let currentView = "home";
 let currentCaseId = null;
-let selectedSuspect = null;
+let inspectedSuspectId = null;
+let accusedSuspectId = null;
 let toastTimer = null;
 
 function loadState(){
  try{
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-  if(!saved || typeof saved !== "object") return structuredClone(DEFAULT_STATE);
-  return {...structuredClone(DEFAULT_STATE),...saved,settings:{...DEFAULT_STATE.settings,...(saved.settings||{})},results:saved.results||{},opened:saved.opened||{}};
- }catch(e){return structuredClone(DEFAULT_STATE)}
+  if(!saved || typeof saved !== "object" || Array.isArray(saved)) return structuredClone(DEFAULT_STATE);
+
+  const results = {};
+  for(const c of CASES){
+   const old = saved.results && saved.results[c.id];
+   if(!old || typeof old !== "object" || typeof old.correct !== "boolean") continue;
+   const openedCount = Number.isInteger(old.opened)
+    ? Math.max(0,Math.min(c.evidence.length,old.opened))
+    : Object.keys((saved.opened && saved.opened[c.id]) || {}).length;
+   let points = Number.isFinite(old.points) ? Math.max(0,old.points) : 0;
+   // Earlier versions awarded 15 consolation points for a wrong accusation.
+   if(old.version !== 2 && old.correct === false) points = Math.max(0,points - 15);
+   results[c.id] = {
+    chosen: typeof old.chosen === "string" ? old.chosen : "",
+    correct: old.correct,
+    points,
+    opened: openedCount,
+    version: 2
+   };
+  }
+
+  const opened = {};
+  for(const c of CASES){
+   const oldOpened = saved.opened && saved.opened[c.id];
+   const allowed = new Set(c.evidence.map(e=>e.id));
+   opened[c.id] = {};
+   if(oldOpened && typeof oldOpened === "object"){
+    for(const [id,value] of Object.entries(oldOpened)){
+     if(allowed.has(id) && value === true) opened[c.id][id] = true;
+    }
+   }
+  }
+
+  const closed = CASES.filter(c=>!!results[c.id]).map(c=>c.id);
+  const solved = CASES.filter(c=>results[c.id] && results[c.id].correct).map(c=>c.id);
+  const unlocked = CASES.filter(c=>Array.isArray(saved.unlocked) && saved.unlocked.includes(c.id)).map(c=>c.id);
+  if(!unlocked.includes(CASES[0].id)) unlocked.unshift(CASES[0].id);
+  for(let i=0;i<CASES.length-1;i++){
+   if(closed.includes(CASES[i].id) && !unlocked.includes(CASES[i+1].id)) unlocked.push(CASES[i+1].id);
+  }
+
+  const legacyWrongPenalty = CASES.reduce((sum,c)=>{
+   const old = saved.results && saved.results[c.id];
+   return sum + (old && old.version !== 2 && old.correct === false ? 15 : 0);
+  },0);
+  const score = Number.isFinite(saved.score) ? Math.max(0,saved.score - legacyWrongPenalty) : 0;
+  const settings = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
+
+  return {
+   score,
+   solved,
+   closed,
+   unlocked,
+   results,
+   opened,
+   settings:{
+    sound:settings.sound === true,
+    reduceMotion:settings.reduceMotion === true
+   },
+   lastCase: typeof saved.lastCase === "string" && CASES.some(c=>c.id===saved.lastCase) ? saved.lastCase : null
+  };
+ }catch(e){
+  console.warn("تعذر تحميل تقدم اللعبة؛ سيتم استخدام حفظ جديد.",e);
+  return structuredClone(DEFAULT_STATE);
+ }
 }
 function saveState(){localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -94,17 +157,22 @@ function render(){
 }
 function homeView(){
  const solved=state.solved.length;
- const next=CASES.find(c=>state.unlocked.includes(c.id)&&!state.solved.includes(c.id))||CASES[CASES.length-1];
- return `<section class="hero"><div class="hero-copy"><div class="hero-seal">DF <span>•</span> SPECIAL INVESTIGATIONS</div><div class="eyebrow">قِسْمُ التَّحْقِيقَاتِ الخَاصَّة · CASE DIVISION</div><h1>الحقيقة لا تختبئ...<br><span>إنها تنتظر من يبحث عنها.</span></h1><p>ثلاث قضايا، أدلة متشابكة، وشهادات لا تقول الحقيقة كاملة. افتح الملفات، حلّل التفاصيل، ولا تتسرع في توجيه الاتهام.</p><button class="btn btn-primary" data-action="continue">◈ ${solved===3?"مراجعة القضايا":"بدء التحقيق"}</button></div></section>
- <div class="stats-grid"><div class="stat-card"><strong>${state.score}</strong><span>مجموع النقاط</span></div><div class="stat-card"><strong>${solved} / 3</strong><span>قضايا محلولة</span></div><div class="stat-card"><strong>${Object.values(state.opened).reduce((n,x)=>n+Object.keys(x||{}).length,0)}</strong><span>أدلة تمت معاينتها</span></div></div>
+ const closed=state.closed.length;
+ return `<section class="hero"><div class="hero-copy"><div class="hero-seal">DF <span>•</span> SPECIAL INVESTIGATIONS</div><div class="eyebrow">قِسْمُ التَّحْقِيقَاتِ الخَاصَّة · CASE DIVISION</div><h1>الحقيقة لا تختبئ...<br><span>إنها تنتظر من يبحث عنها.</span></h1><p>ثلاث قضايا، أدلة متشابكة، وشهادات لا تقول الحقيقة كاملة. افتح الملفات، حلّل التفاصيل، ولا تتسرع في توجيه الاتهام.</p><button class="btn btn-primary" data-action="continue">◈ ${closed===3?"مراجعة القضايا":closed>0?"متابعة التحقيق":"بدء التحقيق"}</button></div></section>
+ <div class="stats-grid"><div class="stat-card"><strong>${state.score}</strong><span>مجموع النقاط</span></div><div class="stat-card"><strong>${solved} / 3</strong><span>قضايا محلولة بنجاح</span></div><div class="stat-card"><strong>${closed} / 3</strong><span>قضايا مغلقة</span></div></div>
  <div class="section-head"><div><h2>ملفات مفتوحة</h2><p>آخر القضايا المتاحة للتحقيق</p></div><button class="btn btn-secondary btn-small" data-nav="cases">كل القضايا ←</button></div>
  <div class="case-grid">${CASES.slice(0,3).map(caseCard).join("")}</div>
  <div class="section-head"><div><h2>مكتب المحقق</h2><p>تابع إنجازاتك وإعداداتك</p></div></div>
  <div class="case-tools"><button class="btn btn-secondary" data-nav="achievements">🏅 الإنجازات</button><button class="btn btn-secondary" data-nav="settings">⚙ الإعدادات</button></div>`;
 }
 function caseCard(c){
- const unlocked=state.unlocked.includes(c.id),solved=state.solved.includes(c.id);
- return `<article class="case-card ${unlocked?"":"locked"}"><div class="case-cover"><img src="${c.cover}" alt="مشهد القضية ${c.number}" loading="lazy"><span class="case-number">${c.number}</span><span class="cover-stamp">${solved?"CLOSED":unlocked?"ACTIVE FILE":"CLASSIFIED"}</span></div><div class="case-content"><div class="case-kicker">ملف رقم ${c.number} · ${esc(c.difficulty)}</div><h3>${esc(c.title)}</h3><p>${esc(c.subtitle)}</p><div class="case-meta"><span>${solved?"✓ تم الحل":unlocked?c.difficulty:"مغلق"}</span><span class="tag">${solved?"مكتملة":unlocked?"ملف متاح":"مقفل"}</span></div>${unlocked?`<button class="btn btn-secondary btn-small" style="margin-top:13px" data-open-case="${c.id}">${solved?"مراجعة الملف":"فتح القضية"} <span aria-hidden="true">←</span></button>`:""}</div></article>`;
+ const unlocked=state.unlocked.includes(c.id);
+ const solved=state.solved.includes(c.id);
+ const closed=state.closed.includes(c.id);
+ const stamp=solved?"SOLVED":closed?"CLOSED":unlocked?"ACTIVE FILE":"CLASSIFIED";
+ const status=solved?"✓ حُلّت بنجاح":closed?"✕ أُغلقت دون حل":unlocked?c.difficulty:"مغلق";
+ const tag=solved?"مكتملة":closed?"مغلقة":unlocked?"ملف متاح":"مقفل";
+ return `<article class="case-card ${unlocked?"":"locked"}"><div class="case-cover"><img src="${c.cover}" alt="مشهد القضية ${c.number}" loading="lazy"><span class="case-number">${c.number}</span><span class="cover-stamp">${stamp}</span></div><div class="case-content"><div class="case-kicker">ملف رقم ${c.number} · ${esc(c.difficulty)}</div><h3>${esc(c.title)}</h3><p>${esc(c.subtitle)}</p><div class="case-meta"><span>${status}</span><span class="tag">${tag}</span></div>${unlocked?`<button class="btn btn-secondary btn-small" style="margin-top:13px" data-open-case="${c.id}">${closed?"مراجعة الملف":"فتح القضية"} <span aria-hidden="true">←</span></button>`:""}</div></article>`;
 }
 function casesView(){return `<button class="back-link" data-nav="home">← العودة للرئيسية</button><div class="page-title"><div class="eyebrow">CASE ARCHIVE</div><h1>أرشيف القضايا</h1><p>كل قضية تفتح بعد إتمام الملف السابق. اجمع الأدلة قبل أن تتهم أحداً.</p></div><div class="case-grid">${CASES.map(caseCard).join("")}</div>`;}
 function investigationView(){
@@ -115,8 +183,8 @@ function investigationView(){
  return `<button class="back-link" data-nav="cases">← العودة إلى الأرشيف</button>
  <section class="case-banner case-banner-${c.number}"><div class="case-banner-art"><img src="${c.cover}" alt="" aria-hidden="true"></div><div class="case-banner-copy"><div class="eyebrow">CASE FILE ${c.number} · ${esc(c.location)}</div><h1>${esc(c.title)}</h1><p>${esc(c.story)}</p><div class="case-tools"><span class="tag">الصعوبة: ${c.difficulty}</span><span class="tag">الوقت: ${c.time}</span><span class="tag">الأدلة: ${Object.keys(opened).length}/${c.evidence.length}</span></div><div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div></div></section>
  <div class="investigation-layout">
-  <section class="panel suspect-panel"><div class="panel-heading"><div><div class="panel-kicker">PERSONS OF INTEREST</div><h2>المشتبه بهم</h2></div><span class="counter">${c.suspects.length} أشخاص</span></div><div class="suspect-list">${c.suspects.map(s=>`<button class="suspect-card ${selectedSuspect===s.id?"selected":""}" data-suspect="${s.id}"><img class="suspect-avatar" src="${s.image}" alt="صورة ${esc(s.name)}"><span class="suspect-info"><strong>${esc(s.name)}</strong><span>${esc(s.role)}</span></span></button>`).join("")}</div>
-  <div class="suspect-detail" id="suspect-detail">${selectedSuspect?renderSuspectDetail(c,selectedSuspect):"<p>اختر أحد المشتبه بهم لقراءة وصفه وشهادته. لا تتسرع في الحكم.</p>"}</div></section>
+  <section class="panel suspect-panel"><div class="panel-heading"><div><div class="panel-kicker">PERSONS OF INTEREST</div><h2>المشتبه بهم</h2></div><span class="counter">${c.suspects.length} أشخاص</span></div><div class="suspect-list">${c.suspects.map(s=>`<button class="suspect-card ${inspectedSuspectId===s.id?"selected":""}" data-suspect="${s.id}"><img class="suspect-avatar" src="${s.image}" alt="صورة ${esc(s.name)}"><span class="suspect-info"><strong>${esc(s.name)}</strong><span>${esc(s.role)}</span></span></button>`).join("")}</div>
+  <div class="suspect-detail" id="suspect-detail">${inspectedSuspectId?renderSuspectDetail(c,inspectedSuspectId):"<p>اختر أحد المشتبه بهم لقراءة وصفه وشهادته. لا تتسرع في الحكم.</p>"}</div></section>
   <section class="panel evidence-panel"><div class="panel-heading"><div><div class="panel-kicker">FORENSIC EVIDENCE BOARD</div><h2>لوحة الأدلة</h2></div><span class="counter">${Object.keys(opened).length} / ${c.evidence.length} مفتوح</span></div><div class="evidence-board-note"><span class="board-pin"></span> افحص الأدلة واربط التفاصيل قبل توجيه الاتهام</div><div class="evidence-list">${c.evidence.map(e=>{const locked=!!e.unlockAfter&&Object.keys(opened).filter(k=>k!==e.id).length<e.unlockAfter;return `<button class="evidence-item ${opened[e.id]?"is-opened":""}" data-evidence="${e.id}" ${locked?"disabled":""} style="${locked?"opacity:.48;cursor:not-allowed":""}"><span class="evidence-icon">${locked?"🔒":e.icon}</span><span class="evidence-copy"><strong>${esc(e.title)}</strong><small>${opened[e.id]?"تمت المعاينة":locked?`يتطلب معاينة ${e.unlockAfter} أدلة أخرى`:esc(e.summary)}</small></span><span class="evidence-status">${locked?"مقفل":opened[e.id]?"مفحوص":"افحص"}</span></button>`}).join("")}</div><div class="board-footer"><span>CASE ${c.number} / EVIDENCE LOG</span><span>${pct}% مكتمل</span></div></section>
  </div>
  ${solved?resultView(c,solved):accusationView(c)}
@@ -127,7 +195,7 @@ function renderSuspectDetail(c,id){
  return `<h3>${esc(s.name)} — ${esc(s.role)}</h3><p>${esc(s.description)}</p><p><strong>الدافع المحتمل:</strong> ${esc(s.motive||"لم يتضح بعد.")}</p><p class="quote">«${esc(s.testimony)}»</p>`;
 }
 function accusationView(c){
- return `<section class="accuse-box"><h3>⚖ توجيه الاتهام</h3><p>بعد مراجعة الشهادات والأدلة، اختر الشخص الذي تعتقد أنه المسؤول. لن يُكشف الحل قبل تأكيد اختيارك.</p><div class="accuse-select">${c.suspects.map(s=>`<button class="accuse-option ${selectedSuspect===s.id?"active":""}" data-accuse="${s.id}">${esc(s.name)}</button>`).join("")}</div><button class="btn btn-primary" data-action="accuse" ${selectedSuspect?"":"disabled"} style="${selectedSuspect?"":"opacity:.45;cursor:not-allowed"}">تأكيد الاتهام</button></section>`;
+ return `<section class="accuse-box"><h3>⚖ توجيه الاتهام</h3><p>بعد مراجعة الشهادات والأدلة، اختر الشخص الذي تعتقد أنه المسؤول. لن يُكشف الحل قبل تأكيد اختيارك.</p><div class="accuse-select">${c.suspects.map(s=>`<button class="accuse-option ${accusedSuspectId===s.id?"active":""}" data-accuse="${s.id}">${esc(s.name)}</button>`).join("")}</div><button class="btn btn-primary" data-action="accuse" ${accusedSuspectId?"":"disabled"} style="${accusedSuspectId?"":"opacity:.45;cursor:not-allowed"}">تأكيد الاتهام</button></section>`;
 }
 function resultView(c,r){
  const solution=window.DETECTIVE_SOLUTIONS[c.id];
@@ -155,13 +223,14 @@ function settingsView(){
 }
 function openCase(id){
  if(!state.unlocked.includes(id)){toast("هذه القضية لم تُفتح بعد.");return;}
- currentCaseId=id;selectedSuspect=null;currentView="investigation";state.lastCase=id;saveState();render();
+ currentCaseId=id;inspectedSuspectId=null;accusedSuspectId=null;currentView="investigation";state.lastCase=id;saveState();render();
 }
 function showEvidence(eid){
  const c=byId(currentCaseId),e=c.evidence.find(x=>x.id===eid);if(!e)return;
  if(e.unlockAfter&&Object.keys(state.opened[c.id]||{}).filter(k=>k!==eid).length<e.unlockAfter){toast(`افحص ${e.unlockAfter} أدلة أخرى أولاً.`);return;}
  state.opened[c.id]=state.opened[c.id]||{};
  const first=!state.opened[c.id][eid];state.opened[c.id][eid]=true;saveState();
+ if(first)render();
  modal(`<div class="eyebrow">EVIDENCE ${eid.toUpperCase()}</div><h2>${esc(e.icon)} ${esc(e.title)}</h2><p>${esc(e.detail)}</p>`,[{label:"العودة إلى الملف",className:"btn-primary",action:"close"}]);
  if(first)toast("تمت إضافة الدليل إلى سجل القضية.");
 }
@@ -173,27 +242,44 @@ function modal(content,buttons=[]){
  document.body.appendChild(wrap);
 }
 function accuse(){
- const c=byId(currentCaseId);if(!selectedSuspect)return;
- if(state.results[c.id])return;
- const correct=selectedSuspect===window.DETECTIVE_SOLUTIONS[c.id].culprit;
+ const c=byId(currentCaseId);
+ if(!c || !accusedSuspectId || state.closed.includes(c.id)) return;
+
+ const correct=accusedSuspectId===window.DETECTIVE_SOLUTIONS[c.id].culprit;
  const opened=Object.keys(state.opened[c.id]||{}).length;
- const points=(correct?100:15)+opened*5;
- const result={chosen:selectedSuspect,correct,points,opened};state.results[c.id]=result;state.score+=points;
- if(!state.solved.includes(c.id))state.solved.push(c.id);
- const idx=CASES.findIndex(x=>x.id===c.id);if(idx>=0&&idx<CASES.length-1&&!state.unlocked.includes(CASES[idx+1].id))state.unlocked.push(CASES[idx+1].id);
- saveState();render();
- toast(correct?`تحقيق ناجح! حصلت على ${points} نقطة.`:"تم تسجيل الاتهام. راجع تفسير الأدلة.");
+ // Evidence points are retained; only a correct accusation earns the 100-point success bonus.
+ const points=(correct?100:0)+opened*5;
+ const result={
+  chosen:accusedSuspectId,
+  correct,
+  points,
+  opened,
+  version:2
+ };
+ state.results[c.id]=result;
+ if(!state.closed.includes(c.id)) state.closed.push(c.id);
+ if(correct && !state.solved.includes(c.id)) state.solved.push(c.id);
+
+ const idx=CASES.findIndex(x=>x.id===c.id);
+ if(idx>=0 && idx<CASES.length-1 && !state.unlocked.includes(CASES[idx+1].id)) state.unlocked.push(CASES[idx+1].id);
+
+ saveState();
+ render();
+ toast(correct
+  ? `تحقيق ناجح! أُغلقت القضية وحصلت على ${points} نقطة.`
+  : `اتهام خاطئ. أُغلقت القضية نهائياً، ولم تُحتسب ضمن الحلول الناجحة. حصلت على ${points} نقطة مقابل الأدلة التي فحصتها.`
+ );
 }
 function continueGame(){
- const next=CASES.find(c=>state.unlocked.includes(c.id)&&!state.solved.includes(c.id));
+ const next=CASES.find(c=>state.unlocked.includes(c.id)&&!state.closed.includes(c.id));
  if(next)openCase(next.id);else{currentView="cases";render();}
 }
 document.addEventListener("click",e=>{
  const nav=e.target.closest("[data-nav]");if(nav){e.preventDefault();currentView=nav.dataset.nav;render();return;}
  const open=e.target.closest("[data-open-case]");if(open){openCase(open.dataset.openCase);return;}
- const suspect=e.target.closest("[data-suspect]");if(suspect){selectedSuspect=suspect.dataset.suspect;render();return;}
+ const suspect=e.target.closest("[data-suspect]");if(suspect){inspectedSuspectId=suspect.dataset.suspect;render();return;}
  const evidence=e.target.closest("[data-evidence]");if(evidence){showEvidence(evidence.dataset.evidence);return;}
- const accuseChoice=e.target.closest("[data-accuse]");if(accuseChoice){selectedSuspect=accuseChoice.dataset.accuse;render();return;}
+ const accuseChoice=e.target.closest("[data-accuse]");if(accuseChoice){accusedSuspectId=accuseChoice.dataset.accuse;render();return;}
  const action=e.target.closest("[data-action]");if(!action)return;
  switch(action.dataset.action){
   case "continue":continueGame();break;
@@ -205,7 +291,4 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{
  if(e.target.matches("[data-setting]")){state.settings[e.target.dataset.setting]=e.target.checked;saveState();updateHeader();toast("تم حفظ الإعدادات.");}
 });
-if("serviceWorker" in navigator && location.protocol!=="file:"){
- window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(err=>console.warn("SW registration failed",err)));
-}
 render();
