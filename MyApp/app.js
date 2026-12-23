@@ -314,7 +314,7 @@ function continueGame(){
 document.addEventListener("click",e=>{
  unlockAudio();
  const soundTarget=e.target.closest("button,[data-nav]");
- if(soundTarget&&!soundTarget.matches("[data-evidence],[data-suspect],[data-accuse],[data-action='continue']"))playSound("click");
+ if(soundTarget&&!soundTarget.matches("[data-evidence],[data-suspect],[data-accuse],[data-open-case],[data-action='continue'],[data-action='next-case'],[data-action='accuse']"))playSound("click");
  const nav=e.target.closest("[data-nav]");if(nav){e.preventDefault();currentView=nav.dataset.nav;render();return;}
  const open=e.target.closest("[data-open-case]");if(open){openCase(open.dataset.openCase);return;}
  const suspect=e.target.closest("[data-suspect]");if(suspect){playSound("select");inspectedSuspectId=suspect.dataset.suspect;render();return;}
