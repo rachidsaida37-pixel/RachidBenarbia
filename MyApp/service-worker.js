@@ -1,7 +1,7 @@
 /* Detective Files PWA — paths are resolved from the deployed project folder,
    so this worker also works on GitHub Pages project sites (/repository/). */
 const CACHE_PREFIX = "detective-files-";
-const CACHE_NAME = `${CACHE_PREFIX}v7`;
+const CACHE_NAME = `${CACHE_PREFIX}v8`;
 const APP_BASE = self.registration.scope;
 
 const CORE_FILES = [
