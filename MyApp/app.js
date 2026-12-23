@@ -355,7 +355,7 @@ function accuse(){
 }
 function continueGame(){
  const next=CASES.find(c=>state.unlocked.includes(c.id)&&!state.closed.includes(c.id));
- if(next)openCase(next.id);else{currentView="cases";render();}
+ if(next)openCase(next.id);else{playSound("navigate");currentView="cases";render();}
 }
 document.addEventListener("click",e=>{
  unlockAudio();
